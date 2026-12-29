@@ -66,3 +66,17 @@ API responses will use JSON.
 
 REST was selected because it is simple, widely supported,
 and suitable for the application's requirements.
+
+## 6. Current Development Status
+
+### Implemented
+- Express backend initialized.
+- Health-check endpoint available at `/health`.
+- Backend can be started using `npm start`.
+
+### Planned
+- React + Vite frontend.
+- Expense management API endpoints.
+- PostgreSQL integration.
+- Docker containerization.
+- AWS deployment.
