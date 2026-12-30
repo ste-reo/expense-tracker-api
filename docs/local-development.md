@@ -132,6 +132,41 @@ These values are illustrative and do not represent current database contents.
 If expense retrieval fails, the endpoint returns HTTP 500 with
 `{"error":"Failed to retrieve expenses"}`.
 
+### Create an Expense
+
+Send all required fields in the JSON request body:
+
+```bash
+curl -i -X POST http://localhost:3000/expenses \
+  -H "Content-Type: application/json" \
+  -d '{
+    "description": "Team lunch",
+    "amount": 42.50,
+    "category": "Food",
+    "expense_date": "2026-12-30"
+  }'
+```
+
+A successful request returns HTTP 201 with the created row. For example:
+
+```json
+{
+  "id": "1",
+  "description": "Team lunch",
+  "amount": "42.50",
+  "category": "Food",
+  "expense_date": "2026-12-29T23:00:00.000Z",
+  "created_at": "2026-12-30T12:30:00.000Z"
+}
+```
+
+These values are illustrative and do not represent current database contents.
+
+Requests with missing or invalid required fields return HTTP 400 with
+`{"error":"Invalid input"}`. Invalid input includes blank descriptions or
+categories, non-positive or nonnumeric amounts, and impossible or incorrectly
+formatted expense dates.
+
 ### Check the backend through the frontend proxy
 
 ```bash
@@ -312,6 +347,6 @@ Confirm:
 - PostgreSQL connectivity is implemented and verified.
 - The initial `expenses` database schema has been created and verified.
 - Database migrations are applied manually; automated migration tracking and execution are not implemented.
-- Expense management API endpoints are not yet implemented.
+- Expense creation and retrieval API endpoints are implemented; update and delete endpoints are not yet implemented.
 - The frontend currently displays backend health status rather than providing full expense management functionality.
 - Database backup and recovery procedures have not yet been implemented.

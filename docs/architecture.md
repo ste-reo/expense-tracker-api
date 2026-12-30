@@ -24,6 +24,7 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
   - `/health` — Checks whether the API is running.
   - `/health/db` — Checks connectivity to PostgreSQL.
   - `GET /expenses` — Retrieves expenses from PostgreSQL.
+  - `POST /expenses` — Creates an expense in PostgreSQL.
 
 #### Expense Retrieval
 
@@ -34,6 +35,20 @@ the PostgreSQL `expenses` table. The query retrieves `id`, `description`,
 
 Successful requests return HTTP `200` with a JSON array. Retrieval failures
 return HTTP `500` with `{"error":"Failed to retrieve expenses"}`.
+
+#### Expense Creation
+
+`POST /expenses` uses the existing Express router mounted at `/expenses`. It
+requires `description`, `amount`, `category` and `expense_date` in the request
+body.
+
+Valid input is inserted into the PostgreSQL `expenses` table using a parameterized
+SQL `INSERT` statement. The query uses `RETURNING` to return the created row,
+including `id`, `description`, `amount`, `category`, `expense_date` and
+`created_at`.
+
+Successful creation returns HTTP `201` with the created expense. Invalid request
+input returns HTTP `400`, and a database failure returns HTTP `500`.
 
 - Environment configuration: `.env` using `dotenv`.
 - Default port: `3000`
@@ -175,11 +190,12 @@ are still required for disaster recovery.
 - Database connectivity verified directly and through the Vite proxy.
 - Initial expenses database schema created and verified.
 - Expense retrieval endpoint available at `/expenses`.
+- Expense creation endpoint available at `/expenses`.
 - Version-controlled SQL migration applied successfully.
 - Database constraints tested for valid and invalid expense amounts.
 - Database persistence verified after container removal and recreation.
 
 ### Pending
-- Implement remaining expense management endpoints (create, update and delete).
+- Implement remaining expense management endpoints (update and delete).
 - Establish automated migration tracking and execution.
 - Implement database backup and recovery procedures.

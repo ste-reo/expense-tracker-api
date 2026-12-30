@@ -265,7 +265,70 @@ As migration history grows, we will need a reliable way to record applied migrat
 
 ---
 
-## 6. Persistence, Container Replacement and Data Recovery
+## 6. Expense API Request Handling
+
+### HTTP POST and Resource Creation
+
+HTTP `POST` is used to create a resource. In this project, `POST /expenses`
+accepts expense fields in a JSON request body and inserts a new record into the
+`expenses` table. A successful creation returns HTTP `201` with the created row.
+
+The request fields are `description`, `amount`, `category` and `expense_date`.
+The API validates the fields before attempting the insert.
+
+### API Validation vs Database Constraints
+
+API validation catches malformed or unusable requests early and allows the
+application to return a specific HTTP `400` response.
+
+Database constraints remain necessary as a final integrity check. Constraints
+such as `NOT NULL` and `CHECK (amount > 0)` protect the data if another
+application or SQL client attempts to insert invalid records.
+
+Application validation and database constraints serve related but different
+purposes. API validation improves request handling, while database constraints
+protect the persistent data.
+
+### Parameterized SQL
+
+The expense insert uses parameter placeholders instead of embedding request
+values directly in the SQL string:
+
+```sql
+INSERT INTO expenses (description, amount, category, expense_date)
+VALUES ($1, $2, $3, $4)
+```
+
+The `pg` driver supplies the values separately. This prevents request text from
+being interpreted as SQL structure and helps prevent SQL injection.
+
+### PostgreSQL `RETURNING`
+
+The insert uses `RETURNING` to return the newly created row in the same database
+operation. This makes the generated `id` and database-managed `created_at`
+value available to the API without a separate `SELECT`.
+
+### PostgreSQL `NUMERIC` Values in Node.js
+
+PostgreSQL `NUMERIC` values can arrive in Node.js as strings. The `pg` driver
+uses strings for exact numeric values because JavaScript floating-point numbers
+can lose precision. This is relevant to monetary values and also explains why
+the illustrative API response shows an amount as a JSON string.
+
+### Running Processes and Source Changes
+
+Running Node.js processes load application modules at startup. Source changes
+do not alter an already running process unless the application is restarted or
+a reload mechanism is configured.
+
+This means a new route or other code change requires restarting `npm start`
+when the server is started directly with Node.js. A development reload tool
+automatically restarts the process when source files change, but it is a
+separate development mechanism.
+
+---
+
+## 7. Persistence, Container Replacement and Data Recovery
 
 ### Container Replacement
 
@@ -312,7 +375,12 @@ Backups should be stored outside the database volume they protect.
 A recovery procedure must also be tested to confirm that backups are usable.
 
 Backup and recovery procedures have not yet been implemented in this project.
-## Local API timeouts and connection refused
+
+---
+
+## 8. Local API Process Diagnostics
+
+### Local API timeouts and connection refused
 
 The Node process on port 3000 was reported in the `Tl` state. A stopped process can retain its listening socket while being unable to handle requests, so even `/health` can time out. After the process exited, the port had no listener and requests were refused. The original cause of the stop was not established.
 
