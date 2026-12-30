@@ -86,9 +86,9 @@ Our PostgreSQL setup:
 - Named volume: `expense_tracker_data`
 - Container data directory: `/var/lib/postgresql/data`
 
-PostgreSQL is running in Docker, but Express has not yet been connected to it.
+PostgreSQL runs in Docker and is integrated with the Express backend through the pg Node.js driver and a connection pool.
 
-## 2. Docker Container Runtime Architecture
+## 3. Docker Container Runtime Architecture
 
 Docker uses multiple components to create and manage containers.
 
@@ -118,3 +118,63 @@ This is a simplified view of the execution flow, not a complete representation o
 - containerd: manages container lifecycle operations.
 - runc: creates and starts the container process.
 - Container process: the actual application running inside the container.
+
+## 4. PostgreSQL Integration and Connection Pooling
+
+### PostgreSQL Driver (`pg`)
+
+The `pg` package is a Node.js PostgreSQL client driver. It allows the Express backend to communicate with PostgreSQL, execute SQL queries and retrieve database results.
+
+### Database Connection Pool
+
+A connection pool maintains reusable database connections instead of creating a new connection for every request.
+
+Our backend uses the `Pool` class from `pg`.
+
+The pool:
+- Maintains reusable database connections.
+- Allows requests to share available connections.
+- Limits the number of simultaneous connections.
+- Queues requests when all pool connections are occupied, subject to pool and application timeouts.
+
+The `pg` pool defaults to a maximum of 10 connections unless configured otherwise.
+
+### Why Connection Pooling Matters
+
+Creating a new database connection for every request introduces connection overhead and can exhaust PostgreSQL's available connections.
+
+Pooling helps control connection usage and improves resource efficiency.
+
+### Connection Limits and Horizontal Scaling
+
+Each backend instance maintains its own connection pool.
+
+For example:
+
+- 1 backend instance × 10 connections = 10 potential connections.
+- 5 backend instances × 10 connections = 50 potential connections.
+- 12 backend instances × 10 connections = 120 potential connections.
+
+Scaling backend instances therefore increases the potential database connection demand.
+
+Database capacity must be considered when scaling application services.
+
+Possible approaches include adjusting pool sizes, increasing database capacity and using connection poolers such as PgBouncer.
+
+### Database Health Check
+
+Our Express backend exposes `/health/db`.
+
+It executes `SELECT 1` through the configured connection pool.
+
+A successful query confirms that the backend can communicate with PostgreSQL and execute a basic query.
+
+The endpoint returns HTTP 200 when successful and HTTP 503 when the database query fails.
+
+### PostgreSQL Readiness vs Application Connectivity
+
+`pg_isready` checks whether PostgreSQL is accepting connection attempts.
+
+The Express `/health/db` endpoint goes further by testing database connectivity through the application's configured connection pool.
+
+These checks answer different operational questions.
