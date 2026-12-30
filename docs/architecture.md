@@ -35,6 +35,15 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 - Persistent storage: Docker named volume (`expense_tracker_data`).
 - Connection: Express connects through the `pg` connection pool.
 - Status: Running in Docker and successfully integrated with the backend.
+- Schema: `expenses` table created through a versioned SQL migration.
+- Migration: `backend/database/migrations/001_create_expenses.sql`
+- Schema status: Implemented and verified; migration is currently applied manually.
+
+The database container can be removed and recreated using the existing named
+volume. The database schema and records remain available when the same volume
+is mounted.
+
+The named volume is independent of the container but is not a backup.
 
 ## 3. Infrastructure and Communication
 
@@ -82,12 +91,16 @@ A Docker named volume, `expense_tracker_data`, is mounted at:
 `/var/lib/postgresql/data`
 
 This keeps database files outside the container's writable layer, allowing the data to survive container removal when the same volume is reused.
+The named volume is managed independently of the container. Removing the
+container does not normally remove this named volume, but explicitly deleting
+the volume will remove its stored database files.
 
 ## 4. Repository Structure
 
 - `frontend/` — React application.
 - `backend/` — Express API.
   - `src/config/` — Database connection configuration.
+  - `database/migrations/` — Version-controlled SQL database migrations.
 - `docs/` — Technical documentation.
 - `README.md` — Project introduction and setup guide.
 
@@ -121,6 +134,9 @@ Reasons:
 - Easier container lifecycle management.
 - Persistent storage through a named volume.
 
+A named volume provides persistence across container replacement, but backups
+are still required for disaster recovery.
+
 ## 6. Current Development Status
 
 ### Implemented
@@ -135,10 +151,12 @@ Reasons:
 - Express successfully connects to PostgreSQL.
 - Database health-check endpoint available at `/health/db`.
 - Database connectivity verified directly and through the Vite proxy.
+- Initial expenses database schema created and verified.
+- Version-controlled SQL migration applied successfully.
+- Database constraints tested for valid and invalid expense amounts.
+- Database persistence verified after container removal and recreation.
 
 ### Pending
 - Implement expense management API endpoints.
-- Implement database schema and expense tables.
-- Build expense management functionality in the frontend.
-- Containerize the application services.
-- Deploy the application to AWS.
+- Establish automated migration tracking and execution.
+- Implement database backup and recovery procedures.

@@ -178,3 +178,137 @@ The endpoint returns HTTP 200 when successful and HTTP 503 when the database que
 The Express `/health/db` endpoint goes further by testing database connectivity through the application's configured connection pool.
 
 These checks answer different operational questions.
+
+---
+
+## 5. Database Schema and SQL Migrations
+
+### Database Schema
+
+A database schema defines the structure of a database, including its tables, columns, data types, constraints and relationships.
+
+Our first table is `expenses`, created through:
+
+`backend/database/migrations/001_create_expenses.sql`
+
+It contains:
+
+| Column | Type | Purpose |
+|---|---|---|
+| id | BIGINT | Automatically generated unique identifier |
+| description | TEXT | Expense description |
+| amount | NUMERIC(12,2) | Precise monetary value |
+| category | TEXT | Expense category |
+| expense_date | DATE | Date of expense |
+| created_at | TIMESTAMPTZ | Record creation timestamp |
+
+### SQL Constraints
+
+Constraints enforce data integrity at the database level.
+
+Our table uses:
+
+- `PRIMARY KEY`: ensures each record has a unique identifier.
+- `NOT NULL`: prevents required columns from containing NULL values.
+- `CHECK (amount > 0)`: prevents zero or negative expense amounts.
+- `DEFAULT NOW()`: automatically assigns a creation timestamp.
+
+Database constraints protect data even when requests originate from different applications or services.
+
+### Versioned SQL Migrations
+
+A database migration is a version-controlled change to the database structure.
+
+Our first migration is:
+
+`001_create_expenses.sql`
+
+Numbered migration files provide an ordered history of database changes.
+
+Instead of manually creating tables inside PostgreSQL, we maintain SQL migration files in Git and execute them against the database.
+
+This supports:
+
+- Reproducible database setup.
+- Version control and change tracking.
+- Consistent database structures across environments.
+- Auditing and controlled deployment.
+
+### Applying a Migration
+
+We applied our first migration using:
+
+`docker exec -i expense-tracker-db psql -U expense_user -d expense_tracker < backend/database/migrations/001_create_expenses.sql`
+
+The SQL file is supplied to the PostgreSQL CLI running inside the container.
+
+PostgreSQL executes the SQL against the specified database.
+
+### Verifying Database Changes
+
+We inspected the resulting table using:
+
+`\d expenses`
+
+We also tested the database constraints:
+
+- A negative amount was rejected.
+- A valid expense was inserted and retrieved successfully.
+
+This verified both the table structure and its data-integrity rules.
+
+### Important Migration Consideration
+
+A migration file records a database change, but simply storing it in Git does not automatically track whether it has already been executed.
+
+As migration history grows, we will need a reliable way to record applied migrations and prevent accidental re-execution.
+
+---
+
+## 6. Persistence, Container Replacement and Data Recovery
+
+### Container Replacement
+
+Containers are replaceable execution environments.
+
+Our PostgreSQL container was removed and recreated using the existing named volume:
+
+`expense_tracker_data`
+
+The database table and its records remained available after replacement.
+
+This demonstrated the separation between container lifecycle and persistent storage.
+
+### Persistence Is Not Backup
+
+A Docker named volume protects data from ordinary container removal, provided the volume is retained.
+
+However, it does not protect against:
+
+- Accidental volume deletion.
+- Docker host failure.
+- Storage corruption.
+- Data corruption within PostgreSQL.
+- Other events that destroy or damage the underlying storage.
+
+### Volume Deletion
+
+Persistent data can still be deliberately deleted.
+
+For example:
+
+`docker volume rm expense_tracker_data`
+
+This removes the named volume and its stored database files, provided it is no longer in use.
+
+Removing a container and removing its named volume are separate operations.
+
+### Backup and Recovery
+
+A backup is a separate copy of database data that can be used to restore the database after data loss or corruption.
+
+Backups should be stored outside the database volume they protect.
+
+A recovery procedure must also be tested to confirm that backups are usable.
+
+Backup and recovery procedures have not yet been implemented in this project.

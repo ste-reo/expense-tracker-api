@@ -155,6 +155,50 @@ Inspect the database files inside the container:
 docker exec expense-tracker-db ls -la /var/lib/postgresql/data
 ```
 
+### Inspecting the Database Schema
+
+Connect to PostgreSQL using the interactive `psql` client:
+
+```bash
+docker exec -it expense-tracker-db psql -U expense_user -d expense_tracker
+```
+
+Inside the PostgreSQL prompt, inspect the available tables:
+
+```sql
+\dt
+```
+
+Inspect the expenses table structure:
+
+```sql
+\d expenses
+```
+
+Exit the PostgreSQL client:
+
+```sql
+\q
+```
+
+### Applying Database Migrations
+
+Database migrations are stored in:
+
+`backend/database/migrations/`
+
+To apply the initial migration to a fresh database, run this command from the project root:
+
+```bash
+docker exec -i expense-tracker-db psql -U expense_user -d expense_tracker < backend/database/migrations/001_create_expenses.sql
+```
+
+A successful execution returns:
+
+`CREATE TABLE`
+
+**Important:** This initial migration is currently applied manually. Do not reapply it to a database where the `expenses` table already exists. Automated migration tracking and execution have not yet been implemented.
+
 ## 5. Stopping the Environment
 
 Stop the frontend and backend using:
@@ -238,6 +282,8 @@ Confirm:
 
 - The backend exposes API and database health-check endpoints.
 - PostgreSQL connectivity is implemented and verified.
-- Expense management endpoints are not yet implemented.
-- The database schema and expense tables have not yet been created.
+- The initial `expenses` database schema has been created and verified.
+- Database migrations are applied manually; automated migration tracking and execution are not implemented.
+- Expense management API endpoints are not yet implemented.
 - The frontend currently displays backend health status rather than providing full expense management functionality.
+- Database backup and recovery procedures have not yet been implemented.
