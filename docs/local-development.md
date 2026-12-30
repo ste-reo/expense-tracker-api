@@ -12,7 +12,9 @@ This document explains how to start, inspect, verify and stop the Expense Tracke
 
 The frontend communicates with the backend through the Vite development proxy.
 
-PostgreSQL runs in Docker with a named volume for persistent database storage. Backend-to-database integration is not yet implemented.
+The Express backend connects to PostgreSQL using the `pg` connection pool.
+
+PostgreSQL runs in Docker with a named volume for persistent database storage.
 
 ## 2. Starting the Environment
 
@@ -47,7 +49,7 @@ cd ~/devops/expense-tracker-api/backend
 npm start
 ```
 
-The backend uses environment configuration from `.env`.
+The backend loads environment configuration from `.env`.
 
 Expected default address:
 
@@ -83,15 +85,37 @@ Expected response:
 }
 ```
 
+### Check database connectivity through Express
+
+```bash
+curl http://localhost:3000/health/db
+```
+
+Expected response:
+
+```json
+{
+  "status": "healthy",
+  "database": "connected"
+}
+```
+
+The endpoint executes `SELECT 1` through the PostgreSQL connection pool.
+
+If the database is unavailable, the endpoint returns HTTP 503.
+
 ### Check the backend through the frontend proxy
 
 ```bash
 curl http://localhost:5173/api/health
+curl http://localhost:5173/api/health/db
 ```
 
-This verifies that Vite forwards the request to Express correctly.
+The first request verifies frontend-to-backend communication.
 
-### Check PostgreSQL
+The second verifies that the frontend proxy can reach the backend and that the backend can communicate with PostgreSQL.
+
+### Check PostgreSQL directly
 
 ```bash
 docker exec expense-tracker-db pg_isready -U expense_user -d expense_tracker
@@ -185,6 +209,20 @@ Start the existing container:
 docker start expense-tracker-db
 ```
 
+### Database connection fails
+
+Confirm:
+- PostgreSQL container is running.
+- PostgreSQL is accepting connections.
+- Database connection variables in `backend/.env` are correct.
+- The backend can reach PostgreSQL on port `5432`.
+
+Inspect PostgreSQL logs:
+
+```bash
+docker logs expense-tracker-db
+```
+
 ### Backend health check fails
 
 Confirm the backend is running, then inspect the terminal where `npm start` was executed.
@@ -194,11 +232,12 @@ Confirm the backend is running, then inspect the terminal where `npm start` was 
 Confirm:
 - The backend is running.
 - The backend is listening on port `3000`.
-- The Vite proxy configuration forwards `/api` to `http://localhost:3000`.
+- The Vite proxy forwards `/api` to `http://localhost:3000`.
 
 ## 7. Current Limitations
 
-- The backend currently exposes a health-check endpoint.
-- Expense management endpoints are not implemented.
-- PostgreSQL is running but is not yet integrated with Express.
+- The backend exposes API and database health-check endpoints.
+- PostgreSQL connectivity is implemented and verified.
+- Expense management endpoints are not yet implemented.
+- The database schema and expense tables have not yet been created.
 - The frontend currently displays backend health status rather than providing full expense management functionality.
