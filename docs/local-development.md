@@ -118,11 +118,11 @@ A successful request returns HTTP 200 and a JSON array. For example:
 ```json
 [
   {
-    "id": 1,
+    "id": "1",
     "description": "Team lunch",
     "amount": "42.50",
     "category": "Food",
-    "expense_date": "2026-12-30",
+    "expense_date": "2026-12-29T23:00:00.000Z",
     "created_at": "2026-12-30T12:30:00.000Z"
   }
 ]
@@ -166,6 +166,56 @@ Requests with missing or invalid required fields return HTTP 400 with
 `{"error":"Invalid input"}`. Invalid input includes blank descriptions or
 categories, non-positive or nonnumeric amounts, and impossible or incorrectly
 formatted expense dates.
+
+### Update an Expense
+
+Replace all expense fields in the JSON request body:
+
+```bash
+curl -i -X PUT http://localhost:3000/expenses/1 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "description": "Updated team lunch",
+    "amount": 45.75,
+    "category": "Food",
+    "expense_date": "2026-12-30"
+  }'
+```
+
+The request requires `description`, `amount`, `category` and `expense_date`.
+The same validation rules as expense creation apply. A successful update
+returns HTTP 200 with the updated row. For example:
+
+```json
+{
+  "id": "1",
+  "description": "Updated team lunch",
+  "amount": "45.75",
+  "category": "Food",
+  "expense_date": "2026-12-29T23:00:00.000Z",
+  "created_at": "2026-12-30T12:30:00.000Z"
+}
+```
+
+These values are illustrative and do not represent current database contents.
+An invalid ID or invalid request input returns HTTP 400 with
+`{"error":"Invalid expense ID"}` or `{"error":"Invalid input"}` respectively.
+An ID that does not exist returns HTTP 404 with
+`{"error":"Expense not found"}`. A database failure returns HTTP 500 with
+`{"error":"Failed to update expense"}`.
+
+### Delete an Expense
+
+Delete an expense by its ID:
+
+```bash
+curl -i -X DELETE http://localhost:3000/expenses/1
+```
+
+A successful deletion returns HTTP 204 with no response body. An invalid ID
+returns HTTP 400 with `{"error":"Invalid expense ID"}`. An ID that does not
+exist returns HTTP 404 with `{"error":"Expense not found"}`. A database failure
+returns HTTP 500 with `{"error":"Failed to delete expense"}`.
 
 ### Check the backend through the frontend proxy
 
