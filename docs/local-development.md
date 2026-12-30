@@ -1,0 +1,204 @@
+# Local Development Guide
+
+This document explains how to start, inspect, verify and stop the Expense Tracker development environment.
+
+## 1. Development Environment
+
+| Service | Technology | Local Address | Startup |
+|---|---|---|---|
+| Frontend | React + Vite | `http://localhost:5173` | `npm run dev` |
+| Backend | Node.js + Express | `http://localhost:3000` | `npm start` |
+| Database | PostgreSQL 17 | `127.0.0.1:5432` | Docker container |
+
+The frontend communicates with the backend through the Vite development proxy.
+
+PostgreSQL runs in Docker with a named volume for persistent database storage. Backend-to-database integration is not yet implemented.
+
+## 2. Starting the Environment
+
+Start each application service in a separate terminal.
+
+### Database
+
+Start the PostgreSQL container:
+
+```bash
+docker start expense-tracker-db
+```
+
+Check its status:
+
+```bash
+docker ps
+```
+
+Check whether PostgreSQL is ready:
+
+```bash
+docker exec expense-tracker-db pg_isready -U expense_user -d expense_tracker
+```
+
+### Backend
+
+Open a terminal:
+
+```bash
+cd ~/devops/expense-tracker-api/backend
+npm start
+```
+
+The backend uses environment configuration from `.env`.
+
+Expected default address:
+
+`http://localhost:3000`
+
+### Frontend
+
+Open another terminal:
+
+```bash
+cd ~/devops/expense-tracker-api/frontend
+npm run dev
+```
+
+Open the address printed by Vite, normally:
+
+`http://localhost:5173`
+
+## 3. Verifying the Services
+
+### Check the backend directly
+
+```bash
+curl http://localhost:3000/health
+```
+
+Expected response:
+
+```json
+{
+  "status": "healthy",
+  "message": "Expense Tracker API is running"
+}
+```
+
+### Check the backend through the frontend proxy
+
+```bash
+curl http://localhost:5173/api/health
+```
+
+This verifies that Vite forwards the request to Express correctly.
+
+### Check PostgreSQL
+
+```bash
+docker exec expense-tracker-db pg_isready -U expense_user -d expense_tracker
+```
+
+A successful response indicates PostgreSQL is accepting connections.
+
+## 4. Inspecting the Environment
+
+List running containers:
+
+```bash
+docker ps
+```
+
+List all containers, including stopped ones:
+
+```bash
+docker ps -a
+```
+
+View PostgreSQL logs:
+
+```bash
+docker logs expense-tracker-db
+```
+
+Inspect the persistent volume:
+
+```bash
+docker volume inspect expense_tracker_data
+```
+
+Inspect the database files inside the container:
+
+```bash
+docker exec expense-tracker-db ls -la /var/lib/postgresql/data
+```
+
+## 5. Stopping the Environment
+
+Stop the frontend and backend using:
+
+`Ctrl + C`
+
+Stop PostgreSQL:
+
+```bash
+docker stop expense-tracker-db
+```
+
+Stopping the container does not delete its named volume.
+
+To start PostgreSQL again:
+
+```bash
+docker start expense-tracker-db
+```
+
+**Important:** Do not remove the named volume as part of normal shutdown. Removing the container and deleting the volume are different operations. Deleting the volume can permanently remove the database files stored in it.
+
+## 6. Troubleshooting
+
+### Backend port already in use
+
+Check which process is listening:
+
+```bash
+ss -ltnp | grep ':3000'
+```
+
+### Frontend port already in use
+
+Check the Vite port:
+
+```bash
+ss -ltnp | grep ':5173'
+```
+
+### PostgreSQL container is stopped
+
+Check all containers:
+
+```bash
+docker ps -a
+```
+
+Start the existing container:
+
+```bash
+docker start expense-tracker-db
+```
+
+### Backend health check fails
+
+Confirm the backend is running, then inspect the terminal where `npm start` was executed.
+
+### Frontend cannot reach the backend
+
+Confirm:
+- The backend is running.
+- The backend is listening on port `3000`.
+- The Vite proxy configuration forwards `/api` to `http://localhost:3000`.
+
+## 7. Current Limitations
+
+- The backend currently exposes a health-check endpoint.
+- Expense management endpoints are not implemented.
+- PostgreSQL is running but is not yet integrated with Express.
+- The frontend currently displays backend health status rather than providing full expense management functionality.
