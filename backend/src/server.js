@@ -6,8 +6,10 @@ const pool = require('./config/db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-
 app.use(express.json());
+
+const expensesRouter = require('./routes/expenses');
+app.use('/expenses', expensesRouter);
 
 app.get('/health', (req, res) => {
     res.status(200).json({

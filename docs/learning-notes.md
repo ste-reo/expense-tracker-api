@@ -312,3 +312,12 @@ Backups should be stored outside the database volume they protect.
 A recovery procedure must also be tested to confirm that backups are usable.
 
 Backup and recovery procedures have not yet been implemented in this project.
+## Local API timeouts and connection refused
+
+The Node process on port 3000 was reported in the `Tl` state. A stopped process can retain its listening socket while being unable to handle requests, so even `/health` can time out. After the process exited, the port had no listener and requests were refused. The original cause of the stop was not established.
+
+The expenses router and its mount were already present. PostgreSQL remained running. Starting the backend again from `backend` restored `/health`, `/health/db`, and `/expenses` with HTTP 200 responses. The database container and named volume were left untouched.
+
+For future diagnosis, check `jobs -l` in the terminal that started the server, `ps -eo pid,stat,args` for the specific Node process, and `ss -ltnp "sport = :3000"` for the listener. A `T` state indicates a stopped process. Resume the known job with `fg` or stop that specific backend job and start it again with `npm start` from `backend`. Avoid terminating unrelated processes.
+
+Verify each endpoint with `curl --max-time 5 -i http://localhost:3000/health`, then repeat for `/health/db` and `/expenses`. The database health endpoint distinguishes database connectivity from a nonresponsive HTTP process.
