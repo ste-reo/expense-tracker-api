@@ -18,9 +18,13 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 ### Backend
 - Technology: Node.js + Express
 - Responsibility: API endpoints and application logic.
-- Current functionality: Health-check endpoint at `/health`.
-- Default port: `3000`
+- Current endpoints:
+  - `/health` — Checks whether the API is running.
+  - `/health/db` — Checks connectivity to PostgreSQL.
+- Database client: `pg`
+- Connection management: PostgreSQL connection pool.
 - Environment configuration: `.env` using `dotenv`.
+- Default port: `3000`
 - Status: Implemented.
 
 ### Database
@@ -29,7 +33,8 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 - Runtime: Docker container (`expense-tracker-db`).
 - Container port: `5432`
 - Persistent storage: Docker named volume (`expense_tracker_data`).
-- Status: Running in Docker; backend integration pending.
+- Connection: Express connects through the `pg` connection pool.
+- Status: Running in Docker and successfully integrated with the backend.
 
 ## 3. Infrastructure and Communication
 
@@ -46,11 +51,27 @@ For example:
 
 `/api/health` → `http://localhost:3000/health`
 
+`/api/health/db` → `http://localhost:3000/health/db`
+
 ### Backend to Database
 
-The backend will connect to PostgreSQL to store and retrieve expense records.
+The Express backend connects to PostgreSQL using the Node.js `pg` library.
 
-This connection has not yet been implemented.
+A connection pool is configured in:
+
+`backend/src/config/db.js`
+
+Database connection settings are supplied through environment variables:
+
+- `DB_HOST`
+- `DB_PORT`
+- `DB_NAME`
+- `DB_USER`
+- `DB_PASSWORD`
+
+The connection pool allows the backend to reuse database connections instead of establishing a new connection for every request.
+
+The `/health/db` endpoint executes a lightweight SQL query (`SELECT 1`) to verify database connectivity.
 
 ### Database Persistence
 
@@ -66,6 +87,7 @@ This keeps database files outside the container's writable layer, allowing the d
 
 - `frontend/` — React application.
 - `backend/` — Express API.
+  - `src/config/` — Database connection configuration.
 - `docs/` — Technical documentation.
 - `README.md` — Project introduction and setup guide.
 
@@ -85,6 +107,8 @@ Reasons:
 
 The frontend handles presentation and user interaction, while the backend handles API requests and application logic.
 
+Database connection management is separated into its own module, keeping database configuration independent of the Express server.
+
 The database is responsible for persistent data storage.
 
 ### PostgreSQL in Docker
@@ -101,16 +125,20 @@ Reasons:
 
 ### Implemented
 - Express backend initialized.
-- Health-check endpoint available at `/health`.
+- API health-check endpoint available at `/health`.
 - Backend environment configuration using `dotenv`.
 - React + Vite frontend initialized.
-- Frontend successfully communicates with the backend.
+- Frontend successfully communicates with the backend through the Vite proxy.
 - PostgreSQL 17 running in Docker.
 - Docker named volume configured for database persistence.
+- PostgreSQL connection pool configured using `pg`.
+- Express successfully connects to PostgreSQL.
+- Database health-check endpoint available at `/health/db`.
+- Database connectivity verified directly and through the Vite proxy.
 
 ### Pending
-- Connect Express to PostgreSQL.
 - Implement expense management API endpoints.
+- Implement database schema and expense tables.
 - Build expense management functionality in the frontend.
 - Containerize the application services.
 - Deploy the application to AWS.
