@@ -104,6 +104,34 @@ The endpoint executes `SELECT 1` through the PostgreSQL connection pool.
 
 If the database is unavailable, the endpoint returns HTTP 503.
 
+### Retrieve Expenses
+
+```bash
+curl -i http://localhost:3000/expenses
+```
+
+The endpoint retrieves all records from the `expenses` table. Results are
+ordered by `expense_date DESC`, then `created_at DESC`.
+
+A successful request returns HTTP 200 and a JSON array. For example:
+
+```json
+[
+  {
+    "id": 1,
+    "description": "Team lunch",
+    "amount": "42.50",
+    "category": "Food",
+    "expense_date": "2026-12-30",
+    "created_at": "2026-12-30T12:30:00.000Z"
+  }
+]
+```
+
+These values are illustrative and do not represent current database contents.
+If expense retrieval fails, the endpoint returns HTTP 500 with
+`{"error":"Failed to retrieve expenses"}`.
+
 ### Check the backend through the frontend proxy
 
 ```bash

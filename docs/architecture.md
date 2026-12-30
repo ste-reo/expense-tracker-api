@@ -18,11 +18,23 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 ### Backend
 - Technology: Node.js + Express
 - Responsibility: API endpoints and application logic.
+- Database client: `pg`
+- Connection management: PostgreSQL connection pool.
 - Current endpoints:
   - `/health` — Checks whether the API is running.
   - `/health/db` — Checks connectivity to PostgreSQL.
-- Database client: `pg`
-- Connection management: PostgreSQL connection pool.
+  - `GET /expenses` — Retrieves expenses from PostgreSQL.
+
+#### Expense Retrieval
+
+`GET /expenses` uses the existing Express router mounted at `/expenses` to query
+the PostgreSQL `expenses` table. The query retrieves `id`, `description`,
+`amount`, `category`, `expense_date` and `created_at`, ordered by
+`expense_date DESC`, then `created_at DESC`.
+
+Successful requests return HTTP `200` with a JSON array. Retrieval failures
+return HTTP `500` with `{"error":"Failed to retrieve expenses"}`.
+
 - Environment configuration: `.env` using `dotenv`.
 - Default port: `3000`
 - Status: Implemented.
@@ -81,6 +93,16 @@ Database connection settings are supplied through environment variables:
 The connection pool allows the backend to reuse database connections instead of establishing a new connection for every request.
 
 The `/health/db` endpoint executes a lightweight SQL query (`SELECT 1`) to verify database connectivity.
+
+The `/expenses` endpoint is implemented using the existing Express router mounted at `/expenses`.
+It sends a PostgreSQL query to the existing `expenses` table to select `id`,
+`description`, `amount`, `category`, `expense_date` and `created_at`.
+The query orders records by `expense_date DESC`, then `created_at DESC`.
+
+When retrieval succeeds, the Express router returns HTTP `200` with the result
+rows as a JSON array. If the database retrieval fails, it logs the database
+error and returns HTTP `500` with the generic JSON message
+`{"error":"Failed to retrieve expenses"}`.
 
 ### Database Persistence
 
@@ -152,11 +174,12 @@ are still required for disaster recovery.
 - Database health-check endpoint available at `/health/db`.
 - Database connectivity verified directly and through the Vite proxy.
 - Initial expenses database schema created and verified.
+- Expense retrieval endpoint available at `/expenses`.
 - Version-controlled SQL migration applied successfully.
 - Database constraints tested for valid and invalid expense amounts.
 - Database persistence verified after container removal and recreation.
 
 ### Pending
-- Implement expense management API endpoints.
+- Implement remaining expense management endpoints (create, update and delete).
 - Establish automated migration tracking and execution.
 - Implement database backup and recovery procedures.
