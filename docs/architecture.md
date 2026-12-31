@@ -11,9 +11,16 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 ### Frontend
 - Technology: React + Vite
 - Responsibility: User interface and user interactions.
-- Current functionality: Displays backend health status.
+- Current functionality: Lists, creates, updates and deletes expenses; calculates
+  total spending; supports search and category filtering.
+- Categories: Predefined categories and user-created categories, with custom
+  categories persisted in browser `localStorage`.
+- Reliability: Displays loading and error states, retains previously loaded
+  data after refresh failures, and provides a retry action.
+- API communication: Relative `/api/...` requests through the Vite development
+  proxy.
 - Development port: `5173`
-- Status: Implemented.
+- Status: Expense management frontend implemented.
 
 ### Backend
 - Technology: Node.js + Express
@@ -70,6 +77,9 @@ input returns HTTP `400`, and a database failure returns HTTP `500`.
 - Migration: `backend/database/migrations/001_create_expenses.sql`
 - Schema status: Implemented and verified; migration is currently applied manually.
 
+The current development architecture runs the React frontend locally while the
+Express backend and PostgreSQL database run in Docker containers.
+
 The database container can be removed and recreated using the existing named
 volume. The database schema and records remain available when the same volume
 is mounted.
@@ -80,18 +90,23 @@ The named volume is independent of the container but is not a backup.
 
 ### Frontend to Backend
 
-The frontend communicates with the backend through HTTP requests.
+The React application uses relative `/api/expenses` requests for expense CRUD.
+It does not make health-check requests. The `/api/health` and `/api/health/db`
+endpoints are accessible through the Vite development proxy for manual service
+checks.
 
-Vite provides a development proxy:
-- Frontend requests use the `/api` prefix.
-- Requests are forwarded to `http://localhost:3000`.
-- The `/api` prefix is removed before forwarding.
+During local development, the Vite development server proxies requests with
+the `/api` prefix to `http://localhost:3000` and removes that prefix before
+forwarding them to Express. For example:
 
-For example:
+`/api/expenses` → `http://localhost:3000/expenses`
 
 `/api/health` → `http://localhost:3000/health`
 
-`/api/health/db` → `http://localhost:3000/health/db`
+The Vite proxy is a development convenience, not a production routing
+configuration. A production deployment will need a separately configured
+reverse proxy or equivalent routing between the frontend and API. No production
+reverse proxy or frontend-serving container is currently configured.
 
 ### Backend Containerization
 
@@ -210,6 +225,11 @@ are still required for disaster recovery.
 - Backend environment configuration using `dotenv`.
 - React + Vite frontend initialized.
 - Frontend successfully communicates with the backend through the Vite proxy.
+- React frontend supports expense listing, creation, editing and deletion.
+- Expense search, category filtering, custom categories and total calculation
+  are implemented.
+- Custom categories persist in browser `localStorage`; loading errors provide a
+  retry action and previously loaded expense data is retained on refresh failure.
 - PostgreSQL 17 running in Docker.
 - Docker named volume configured for database persistence.
 - PostgreSQL connection pool configured using `pg`.

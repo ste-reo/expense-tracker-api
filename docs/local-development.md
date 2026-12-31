@@ -143,6 +143,22 @@ Open the address printed by Vite, normally:
 
 `http://localhost:5173`
 
+From the `frontend` directory, run the frontend checks and create a production
+build with:
+
+```bash
+npm run lint
+npm run build
+```
+
+Vite writes production build artifacts to `frontend/dist/`. The frontend
+`.gitignore` excludes `dist/` and `dist-ssr/`; confirm the generated output is
+ignored with:
+
+```bash
+git check-ignore -v dist/index.html
+```
+
 ## 3. Verifying the Services
 
 ### Check the backend directly
@@ -305,6 +321,21 @@ returns HTTP 400 with `{"error":"Invalid expense ID"}`. An ID that does not
 exist returns HTTP 404 with `{"error":"Expense not found"}`. A database failure
 returns HTTP 500 with `{"error":"Failed to delete expense"}`.
 
+### Frontend End-to-End CRUD Verification
+
+With PostgreSQL, the backend container and Vite running, open
+`http://localhost:5173` and verify the expense workflow:
+
+1. Create an expense and confirm it appears in the transactions list and total.
+2. Reload the browser and confirm the expense is still listed.
+3. Search for it and filter by its category.
+4. Edit it and confirm the updated values appear.
+5. Delete it, confirm the prompt, and verify that it disappears.
+
+The frontend sends these operations through the Vite proxy using
+`/api/expenses` and `/api/expenses/:id`. The corresponding API success statuses
+are recorded in the Sprint 21 integration results above.
+
 ### Check the backend through the frontend proxy
 
 ```bash
@@ -323,6 +354,74 @@ docker exec expense-tracker-db pg_isready -U expense_user -d expense_tracker
 ```
 
 A successful response indicates PostgreSQL is accepting connections.
+
+### Sprint 22 Outage Simulation and Recovery
+
+These checks isolate the backend process from its PostgreSQL dependency.
+Run them only in the local development environment.
+
+#### Backend container outage
+
+Stop the backend container and check the direct API address:
+
+```bash
+docker stop expense-tracker-api
+docker ps -a
+docker events --since 15m --until "$(date -Iseconds)" --filter container=expense-tracker-api
+curl --max-time 10 -i http://localhost:3000/health
+```
+
+With the backend stopped, the request is refused and returns no HTTP status
+because no process is serving port `3000`. Restore the same container and
+verify the API:
+
+```bash
+docker start expense-tracker-api
+docker logs --tail 50 expense-tracker-api
+curl --max-time 10 -i http://localhost:3000/health
+```
+
+#### PostgreSQL container outage
+
+Stop only PostgreSQL. The backend container should remain running:
+
+```bash
+docker stop expense-tracker-db
+docker ps -a
+curl --max-time 10 -i http://localhost:3000/health
+curl --max-time 10 -i http://localhost:3000/health/db
+curl --max-time 10 -i http://localhost:3000/expenses
+```
+
+The observed responses while PostgreSQL was unavailable were:
+
+| Request | Observed result |
+|---|---|
+| `GET /health` | HTTP 200 |
+| `GET /health/db` | HTTP 503 |
+| `GET /expenses` | HTTP 500 |
+
+Start PostgreSQL and check its logs and readiness:
+
+```bash
+docker start expense-tracker-db
+docker logs --tail 50 expense-tracker-db
+docker exec expense-tracker-db pg_isready -U expense_user -d expense_tracker
+```
+
+Immediately after startup, `pg_isready` initially returned no response. Repeat
+the readiness check until PostgreSQL accepts connections, then verify recovery
+through the still-running backend:
+
+```bash
+curl --max-time 10 -i http://localhost:3000/health/db
+curl --max-time 10 -i http://localhost:3000/expenses
+```
+
+Backend connectivity recovered without restarting the backend, and the
+original expense data remained intact. This exercise did not verify graceful
+backend shutdown, production frontend serving, Docker Compose orchestration or
+visual frontend recovery during an outage.
 
 ## 4. Inspecting the Environment
 

@@ -597,3 +597,189 @@ This is outstanding technical debt; the build should move to BuildKit or
 `buildx` in a future maintenance task.
 
 Production image hardening is intentionally deferred to a later sprint.
+
+---
+
+## 10. Sprint 22 — Frontend Implementation and Outage Recovery
+
+### Fault Isolation and Independent Container Lifecycles
+
+The frontend development server, backend API and PostgreSQL database are
+separate processes, and the backend and database run in independently managed
+containers. This separation makes it possible to stop one dependency while
+leaving the others running. Stop and inspect only the service being tested
+with `docker stop` and `docker ps -a`, then restore that service with
+`docker start`. Starting a stopped container reuses that existing container
+and its previously configured image and runtime settings; it does not rebuild
+the image or apply new environment variables or port mappings.
+
+This is useful during outage testing and diagnosis: a stopped backend points
+to API process availability, while a stopped database can leave the backend
+process available but unable to serve database-dependent requests.
+
+### Process Availability, Application Health and Dependency Health
+
+These checks answer different questions:
+
+- `docker ps` reports container process state; a running container does not
+  prove that its application is responding.
+- `GET /health` confirms that the Express application responds over HTTP.
+- `GET /health/db` checks PostgreSQL through the backend's connection pool.
+- `GET /expenses` exercises an application operation that requires the
+  database.
+
+During the database outage exercise, the backend remained running,
+`/health` returned HTTP 200, `/health/db` returned HTTP 503, and `/expenses`
+returned HTTP 500. Layered checks help identify whether the process, HTTP
+application or a dependency is unavailable.
+
+### Docker Logs and Docker Events
+
+`docker logs <container>` reads a container's captured standard output and
+standard error. It is useful for application messages and database startup or
+shutdown output. For example, use `docker logs --tail 50 expense-tracker-db`
+to inspect recent PostgreSQL messages.
+
+`docker events` reports Docker lifecycle and resource events, such as a
+container starting, stopping, dying or restarting. It helps establish when a
+container state changed; it is not a substitute for the application's log
+output. Use logs to inspect what a process reported and events to inspect what
+happened to the Docker resource.
+
+### SIGTERM, SIGKILL, Exit Codes and Graceful Shutdown
+
+`docker stop` sends the container's configured stop signal (defaulting to
+`SIGTERM` when none is specified). If the process exceeds the configured stop
+timeout, Docker follows with `SIGKILL`. `docker kill` sends `SIGKILL` by
+default. `SIGTERM` gives an application an opportunity to finish work and
+release resources; `SIGKILL` cannot be handled by the process.
+
+Exit codes commonly reflect the terminating signal as `128 + signal number`
+(for example, 143 for `SIGTERM` and 137 for `SIGKILL`), but inspect the actual
+container state rather than treating those values as proof of the shutdown
+sequence. During the backend outage, Docker recorded a signal 15 event and the
+container exited with code 1; no `SIGKILL` event was observed. Graceful
+application cleanup was not verified.
+
+### PostgreSQL Checkpoints and Orderly Shutdown
+
+A PostgreSQL checkpoint flushes relevant modified data pages and records a
+checkpoint in the write-ahead log (WAL). Checkpoints limit how much WAL must
+be replayed after a restart. An orderly PostgreSQL shutdown performs the
+database's shutdown protocol; an abrupt termination may require crash recovery
+and WAL replay at the next start.
+
+This matters when stopping or recovering a database container: allow PostgreSQL
+to shut down normally and inspect its logs and readiness after startup. The
+PostgreSQL outage exercise logs recorded a fast shutdown request, transaction
+abortion, a completed shutdown checkpoint and database shutdown. The exercise
+verified recovery and retained expense data, but did not separately verify
+backend graceful shutdown behavior.
+
+### Docker DNS and `ENOTFOUND`
+
+On the user-defined bridge network, the backend addresses PostgreSQL by its
+Docker DNS name, `expense-tracker-db`, rather than by a container IP that can
+change after recreation. A Node.js `ENOTFOUND` error indicates that hostname
+resolution failed. It differs from `ECONNREFUSED`, which generally means the
+name resolved but a connection to the destination was refused.
+
+During the PostgreSQL outage, the backend logged
+`getaddrinfo ENOTFOUND expense-tracker-db`.
+
+When name resolution fails, inspect network membership and the configured
+database hostname. When a connection is refused, check whether PostgreSQL is
+running and accepting connections on port `5432`.
+
+### Container Startup and Service Readiness
+
+Starting a container means Docker launched its process; it does not guarantee
+that the service inside is ready to accept requests. PostgreSQL can need time
+to initialize after `docker start`. In the observed test, `pg_isready`
+initially returned no response just after the database container started.
+Repeat the readiness check until PostgreSQL accepts connections before
+concluding that the service is unavailable.
+
+This distinction matters for dependent services and automated startup
+sequences. A process-started signal is not the same as a successful database
+readiness check.
+
+### Docker Compose `service_started` and `service_healthy`
+
+Compose can express service startup dependencies with `depends_on`.
+`service_started` waits for the dependency container to start, but not for its
+service to become ready. `service_healthy` waits for a configured health check
+to report healthy before starting the dependent service.
+
+Use health-based ordering when startup requires a dependency to be ready, and
+still handle later outages in the application. This project does not currently
+have a Docker Compose configuration; these conditions were not configured or
+verified here.
+
+### Connection Pool Recovery After Database Restoration
+
+Requests that need PostgreSQL can fail while the database is unavailable even
+though the Express process remains running. A connection pool manages reusable
+database clients; after a database returns, later requests can use a usable
+connection without restarting the backend. During the verified outage test,
+backend database connectivity recovered after PostgreSQL was restored without
+restarting the backend.
+
+Do not assume that restoration replays failed requests or that every
+in-flight operation succeeds. Check dependency health and retry an operation
+only when its outcome is known to be safe. Recovery in this experiment does
+not guarantee recovery from every possible database failure.
+
+### Build Artifacts, Content Hashes and Cache Busting
+
+`npm run build` creates the Vite production output in `frontend/dist/`.
+Generated asset filenames include content hashes, so changed file contents
+produce new asset URLs. This helps browsers distinguish new assets from
+cached versions. The HTML entry point must reference the corresponding
+generated files, and deployment should keep the HTML and its referenced assets
+available together.
+
+The generated `dist/` output is build output rather than source and is excluded
+by `frontend/.gitignore`. This matters when deciding what to commit and when
+deploying a frontend build.
+
+### Build-Time and Runtime Dependencies
+
+Build-time dependencies are used to transform source code into deployable
+artifacts. For the frontend, Vite and its plugins run during `npm run build`;
+the resulting browser assets do not include the Vite development server.
+Runtime dependencies are the components needed to serve or execute the
+deployed result. A static frontend still needs a web server to deliver its
+files, while the backend image installs its production Node.js dependencies.
+
+Separating build and runtime dependencies can reduce production image size and
+limit what is present in the deployed runtime.
+
+### Multi-Stage Builds and Future Frontend Containerization
+
+A multi-stage Docker build can use a Node.js stage to install frontend build
+dependencies and generate `dist/`, then copy only those artifacts into a
+separate runtime image containing a static web server. This keeps build tools
+out of the serving image and is a preparation for possible frontend
+containerization.
+
+The frontend currently runs locally through Vite. No production frontend
+container, Nginx serving configuration or production reverse proxy was
+implemented or verified in Sprint 22.
+
+### Verified Sprint 22 Observations
+
+- Stopping the backend caused connection refusal at its HTTP port.
+- Stopping PostgreSQL left the backend running: `/health` returned HTTP 200,
+  `/health/db` returned HTTP 503, and `/expenses` returned HTTP 500.
+- PostgreSQL initially returned no response from `pg_isready` just after its
+  container started.
+- Backend connectivity recovered after PostgreSQL was restored, without
+  restarting the backend.
+- The original expense data remained intact.
+- ESLint passed.
+- The Vite production build passed in 276 ms.
+
+The outage exercise did not verify graceful backend shutdown, production
+Nginx serving, Docker Compose configuration or visual frontend recovery while
+the backend or database was unavailable.
