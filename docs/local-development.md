@@ -55,6 +55,81 @@ Expected default address:
 
 `http://localhost:3000`
 
+### Backend Container (Sprint 21)
+
+Run these commands from the repository root. Build the backend image and
+inspect it:
+
+```bash
+docker build -t expense-tracker-api:v1 ./backend
+docker image ls expense-tracker-api
+docker image inspect expense-tracker-api:v1
+docker history expense-tracker-api:v1
+```
+
+Create the custom bridge network, then connect the existing PostgreSQL
+container to it. Create the network only once, and connect the database
+container only if it is not already attached:
+
+```bash
+docker network create expense-tracker-net
+docker network inspect expense-tracker-net
+docker network connect expense-tracker-net expense-tracker-db
+```
+
+Run the backend container with its runtime environment file, the database
+container's DNS name, and a host-only port binding:
+
+Check that host port `3000` is available before starting the container:
+
+```bash
+ss -ltnp | grep ':3000'
+```
+
+```bash
+docker run -d \
+  --name expense-tracker-api \
+  --env-file backend/.env \
+  -e DB_HOST=expense-tracker-db \
+  --network expense-tracker-net \
+  -p 127.0.0.1:3000:3000 \
+  expense-tracker-api:v1
+```
+
+The explicit `DB_HOST` setting overrides any value from the environment file.
+The backend connects to PostgreSQL over `expense-tracker-net`; the host
+published port is for requests from the host, not container-to-container
+traffic. Do not run the host `npm start` backend at the same time as this
+container on port `3000`.
+
+Inspect container status and application logs:
+
+```bash
+docker ps -a
+docker logs expense-tracker-api
+docker logs -f expense-tracker-api
+```
+
+Inspect network membership and details:
+
+```bash
+docker network inspect expense-tracker-net
+docker inspect --format '{{json .NetworkSettings.Networks}}' expense-tracker-api
+```
+
+To stop and remove the backend container before recreating it with an updated
+image or runtime configuration:
+
+```bash
+docker stop expense-tracker-api
+docker rm expense-tracker-api
+```
+
+Run the `docker run` command above again to create the replacement container.
+Rebuild the image first if the application source or Dockerfile has changed.
+Removing the backend container does not remove the PostgreSQL container or its
+named data volume.
+
 ### Frontend
 
 Open another terminal:
@@ -103,6 +178,19 @@ Expected response:
 The endpoint executes `SELECT 1` through the PostgreSQL connection pool.
 
 If the database is unavailable, the endpoint returns HTTP 503.
+
+### Sprint 21 Integration Results
+
+The containerized backend integration was verified with these responses:
+
+| Request | Result |
+|---|---|
+| `GET /health` | HTTP 200 |
+| `GET /health/db` | HTTP 200 |
+| `POST /expenses` | HTTP 201 |
+| `GET /expenses` | HTTP 200 |
+| `PUT /expenses/:id` | HTTP 200 |
+| `DELETE /expenses/:id` | HTTP 204 |
 
 ### Retrieve Expenses
 
@@ -382,7 +470,40 @@ docker logs expense-tracker-db
 
 ### Backend health check fails
 
-Confirm the backend is running, then inspect the terminal where `npm start` was executed.
+Confirm the backend is running with `docker ps -a` and inspect its output with
+`docker logs expense-tracker-api` or the terminal where `npm start` was
+executed.
+
+### Backend cannot connect to PostgreSQL
+
+Check network membership:
+
+```bash
+docker network inspect expense-tracker-net
+```
+
+Check name resolution and ICMP reachability from the backend container:
+
+```bash
+docker exec expense-tracker-api ping -c 3 expense-tracker-db
+```
+
+Check whether PostgreSQL's TCP port is reachable:
+
+```bash
+docker exec expense-tracker-api nc -zv -w 3 expense-tracker-db 5432
+```
+
+Then check database connectivity through the application's HTTP endpoint:
+
+```bash
+curl -i http://localhost:3000/health
+curl -i http://localhost:3000/health/db
+```
+
+Ping tests ICMP and may be blocked independently of database access. Netcat
+tests the TCP connection to port `5432`; `/health/db` checks PostgreSQL through
+the backend's configured connection pool.
 
 ### Frontend cannot reach the backend
 
@@ -393,10 +514,9 @@ Confirm:
 
 ## 7. Current Limitations
 
-- The backend exposes API and database health-check endpoints.
+- The backend exposes API and database health-check endpoints and expense CRUD endpoints.
 - PostgreSQL connectivity is implemented and verified.
 - The initial `expenses` database schema has been created and verified.
 - Database migrations are applied manually; automated migration tracking and execution are not implemented.
-- Expense creation and retrieval API endpoints are implemented; update and delete endpoints are not yet implemented.
 - The frontend currently displays backend health status rather than providing full expense management functionality.
 - Database backup and recovery procedures have not yet been implemented.

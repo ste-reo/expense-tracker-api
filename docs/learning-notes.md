@@ -389,3 +389,211 @@ The expenses router and its mount were already present. PostgreSQL remained runn
 For future diagnosis, check `jobs -l` in the terminal that started the server, `ps -eo pid,stat,args` for the specific Node process, and `ss -ltnp "sport = :3000"` for the listener. A `T` state indicates a stopped process. Resume the known job with `fg` or stop that specific backend job and start it again with `npm start` from `backend`. Avoid terminating unrelated processes.
 
 Verify each endpoint with `curl --max-time 5 -i http://localhost:3000/health`, then repeat for `/health/db` and `/expenses`. The database health endpoint distinguishes database connectivity from a nonresponsive HTTP process.
+
+---
+
+## 9. Sprint 21 — Backend Containerization
+
+### Dockerfile Instructions
+
+The backend Dockerfile defines how to assemble and start the API image:
+
+- `FROM node:22-alpine` selects the official Node.js 22 Alpine base image.
+- `WORKDIR /app` sets the working directory for subsequent instructions and the
+  running application.
+- `COPY package.json package-lock.json ./` copies dependency manifests first.
+- `RUN npm ci --omit=dev` installs the locked production dependencies.
+- `COPY src ./src` copies the backend application code into the image.
+- `EXPOSE 3000` documents the port the application listens on inside the
+  container.
+- `CMD ["npm", "start"]` defines the command used when a container starts.
+
+These instructions matter when creating a repeatable runtime environment: the
+image includes the Node runtime, production dependencies and application source,
+while runtime settings such as database connection details are supplied when
+the container is created.
+
+### Image Layers and Build Cache
+
+Docker builds an image from ordered layers. Instructions such as `COPY` and
+`RUN` contribute filesystem changes, and Docker can reuse a cached layer when
+the instruction and its inputs have not changed.
+
+The dependency manifests are copied and installed before the source code. This
+allows Docker to reuse the dependency-installation layer when application source
+changes but the package manifests remain the same. Changing a manifest
+invalidates that layer and requires dependencies to be installed again.
+
+This is useful during regular development because source edits are more common
+than dependency changes.
+
+### Build Context and Ignore Files
+
+The Docker build context is the set of files sent to the Docker builder for a
+build. The backend `.dockerignore` excludes files such as `node_modules`,
+environment files, Git metadata, logs and coverage output so they are not sent
+as build inputs.
+
+`.dockerignore` controls Docker build context; `.gitignore` controls which
+untracked files Git ignores. They solve different problems. A file excluded
+from Git may still be included in a Docker build unless `.dockerignore` also
+excludes it. Environment files must not be copied into the image or included
+in the build context when they contain credentials.
+
+For this backend, applying `.dockerignore` reduced the reported build context
+from `3.769 MB` to `56.32 kB`. Smaller contexts reduce unnecessary data sent to
+the builder and make builds more efficient.
+
+### Image Immutability and Container Lifecycle
+
+An image is a versioned template; a container is a runtime instance created
+from that image. Editing a source file does not update an already built image
+or a running container.
+
+Stopping a container leaves it available to start again with its original
+image and configuration. Removing a container deletes that runtime instance,
+but not the image or data stored in an independent Docker volume. Recreating
+the backend container is how a new image or changed runtime settings are
+applied.
+
+The backend image is tagged `expense-tracker-api:v1` and runs in the
+`expense-tracker-api` container. PostgreSQL remains in the separate
+`expense-tracker-db` container with its persistent named volume.
+
+### Detached Mode, `EXPOSE` and Port Publishing
+
+The `-d` option starts a container detached from the terminal, allowing it to
+run in the background. Use `docker ps` to inspect its status and `docker logs`
+to inspect its output.
+
+`EXPOSE 3000` in a Dockerfile is metadata describing the container's listening
+port; it does not make that port reachable from the host. Port publishing
+creates the host-to-container mapping. For example,
+`-p 127.0.0.1:3000:3000` binds host loopback port `3000` to container port
+`3000`, making the API available locally without binding it to every host
+interface.
+
+These settings matter when choosing whether a service should be reachable from
+the host, other containers, or external interfaces.
+
+### Network Namespaces and `localhost`
+
+Under bridge networking, containers normally have separate network namespaces,
+each with its own loopback interface. Inside the backend container, `localhost`
+refers to the backend container itself, not the host and not the PostgreSQL
+container. Host networking is an exception: a container using it shares the
+host's network namespace.
+
+Therefore, the backend must not use `localhost` as its database host when
+PostgreSQL is in another container. It uses the database container's network
+name on the shared Docker network. This distinction matters when choosing a
+network mode or diagnosing which interface a service is listening on.
+
+### Bridge Networks, Subnets, Gateways and IPAM
+
+The custom bridge network `expense-tracker-net` connects the backend and
+PostgreSQL containers. A bridge network provides container connectivity on a
+host and isolates that traffic from containers that are not attached to it.
+
+Docker's IP Address Management (IPAM) assigns addresses to the network and its
+endpoints from a subnet. The bridge has a gateway address used for traffic
+leaving the subnet. Docker selects and manages these values unless a subnet is
+explicitly configured; applications should not depend on a particular
+container IP.
+
+Docker may use IP masquerading for outbound traffic from a bridge network so
+that traffic can use the host's network identity. This is distinct from
+container-to-container communication on the bridge.
+
+These network details are useful when diagnosing address allocation, routing,
+network isolation and outbound connectivity.
+
+### Docker DNS vs Hardcoded Container IPs
+
+On a user-defined bridge network such as `expense-tracker-net`, Docker DNS
+resolves a connected container's name to its current network address. The
+backend uses `expense-tracker-db` as its PostgreSQL hostname.
+
+Container IP addresses can change when a container is recreated. Using the
+Docker DNS name keeps the connection configuration stable across replacement
+and avoids coupling the application to a transient address.
+
+### ICMP, TCP and Application-Level Connectivity Checks
+
+Connectivity checks operate at different layers:
+
+- `ping expense-tracker-db` tests ICMP reachability and name resolution. ICMP
+  may be blocked even when application traffic is allowed.
+- `nc -zv -w 3 expense-tracker-db 5432` tests whether a TCP connection to
+  PostgreSQL's port can be established.
+- `GET /health` checks that the backend HTTP application responds.
+- `GET /health/db` checks PostgreSQL access through the backend's configured
+  connection pool by executing a database query.
+
+A successful ping alone does not prove PostgreSQL is ready, and an open TCP
+port does not prove the application can authenticate or execute a query.
+Choose the check that matches the layer being investigated.
+
+### Build-Time vs Runtime Configuration
+
+Build-time inputs determine the image contents, such as the base image,
+dependency manifests and application source. Runtime configuration is provided
+when creating a container. In this setup, `--env-file backend/.env` supplies
+database settings and `-e DB_HOST=expense-tracker-db` sets the database hostname
+for the container network.
+
+The `-e` value overrides the same variable supplied in the environment file.
+Runtime environment variables keep credentials out of the image and allow the
+same image to be run with different environment-specific settings. However,
+authorized Docker users can inspect a container's environment, so environment
+variables are not equivalent to a dedicated secrets management system.
+
+### Rebuilding, Restarting and Recreating
+
+- **Rebuild** the image when its Dockerfile, dependencies or copied source
+  changes.
+- Use `docker start` to start a stopped container. Use `docker restart` to
+  stop and start a running container.
+- **Recreate** a container to use a new image or changed runtime configuration.
+
+For code changes, rebuilding alone does not change an existing container;
+recreate the backend container from the newly built image. Starting or
+restarting a container does not reload source from the host into an image-based
+container.
+
+### Timezone Differences
+
+During development, a timezone difference was observed between WSL and the
+container runtime. PostgreSQL `DATE` represents a calendar date without a
+timezone. Node.js date parsing and serialization can introduce
+timezone-dependent timestamp representations without changing the stored
+calendar date.
+
+When a displayed date appears to differ, compare timezone settings and the
+stored calendar date rather than assuming the data changed. For example, check
+`date` in WSL and `docker exec expense-tracker-api date` in the container.
+
+### Layered Troubleshooting
+
+Troubleshoot from the container outward:
+
+1. Check **container status** with `docker ps -a` and inspect startup output
+   with `docker logs expense-tracker-api`.
+2. Check **application health** with `GET /health` to confirm that the API
+   process responds over HTTP.
+3. Check **dependency health** with `GET /health/db` to confirm that the API
+   can reach and query PostgreSQL.
+4. If dependency health fails, inspect bridge network membership, then use
+   ping for ICMP/name-resolution evidence and Netcat for PostgreSQL TCP-port
+   reachability.
+
+This order separates a stopped or failed application from a running API with
+a database connectivity problem.
+
+### Outstanding Containerization Work
+
+The Docker build reported a warning that the legacy builder is deprecated.
+This is outstanding technical debt; the build should move to BuildKit or
+`buildx` in a future maintenance task.
+
+Production image hardening is intentionally deferred to a later sprint.

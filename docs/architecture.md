@@ -18,6 +18,8 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 ### Backend
 - Technology: Node.js + Express
 - Responsibility: API endpoints and application logic.
+- Image: `expense-tracker-api:v1` based on `node:22-alpine`.
+- Container: `expense-tracker-api`.
 - Database client: `pg`
 - Connection management: PostgreSQL connection pool.
 - Current endpoints:
@@ -25,6 +27,8 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
   - `/health/db` — Checks connectivity to PostgreSQL.
   - `GET /expenses` — Retrieves expenses from PostgreSQL.
   - `POST /expenses` — Creates an expense in PostgreSQL.
+  - `PUT /expenses/:id` — Updates an expense in PostgreSQL.
+  - `DELETE /expenses/:id` — Deletes an expense from PostgreSQL.
 
 #### Expense Retrieval
 
@@ -89,6 +93,21 @@ For example:
 
 `/api/health/db` → `http://localhost:3000/health/db`
 
+### Backend Containerization
+
+The backend runs in the `expense-tracker-api` container, built from the
+`expense-tracker-api:v1` image based on `node:22-alpine`. Its host port is
+published as `127.0.0.1:3000:3000`, making the API available on the host at
+`http://localhost:3000`. The PostgreSQL container is named
+`expense-tracker-db`; its host port is bound to `127.0.0.1:5432` for local
+database access.
+
+Both containers are attached to the custom bridge network
+`expense-tracker-net`. Within this network, the backend connects to PostgreSQL
+using the Docker DNS name `expense-tracker-db` on port `5432`. Container-to-
+container traffic uses the internal network and port; it does not go through
+the host's published port or use `localhost`.
+
 ### Backend to Database
 
 The Express backend connects to PostgreSQL using the Node.js `pg` library.
@@ -104,6 +123,11 @@ Database connection settings are supplied through environment variables:
 - `DB_NAME`
 - `DB_USER`
 - `DB_PASSWORD`
+
+The container receives runtime configuration from `backend/.env`; the
+`DB_HOST` value is set to `expense-tracker-db` when the backend container is
+started. Credentials are supplied at runtime rather than copied into the
+backend image.
 
 The connection pool allows the backend to reuse database connections instead of establishing a new connection for every request.
 
@@ -131,6 +155,10 @@ This keeps database files outside the container's writable layer, allowing the d
 The named volume is managed independently of the container. Removing the
 container does not normally remove this named volume, but explicitly deleting
 the volume will remove its stored database files.
+
+The backend container is replaceable and does not store persistent application
+data. Expense records remain in PostgreSQL's `expense_tracker_data` volume when
+the backend container is stopped, removed or recreated.
 
 ## 4. Repository Structure
 
@@ -191,11 +219,12 @@ are still required for disaster recovery.
 - Initial expenses database schema created and verified.
 - Expense retrieval endpoint available at `/expenses`.
 - Expense creation endpoint available at `/expenses`.
+- Expense update and delete endpoints available at `/expenses/:id`.
+- Backend container image and custom Docker network integrated with PostgreSQL.
 - Version-controlled SQL migration applied successfully.
 - Database constraints tested for valid and invalid expense amounts.
 - Database persistence verified after container removal and recreation.
 
 ### Pending
-- Implement remaining expense management endpoints (update and delete).
 - Establish automated migration tracking and execution.
 - Implement database backup and recovery procedures.
