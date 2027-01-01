@@ -6,11 +6,13 @@ This document explains how to start, inspect, verify and stop the Expense Tracke
 
 | Service | Technology | Local Address | Startup |
 |---|---|---|---|
-| Frontend | React + Vite | `http://localhost:5173` | `npm run dev` |
+| Frontend development | React + Vite | `http://localhost:5173` | `npm run dev` |
+| Frontend container | React static build + Nginx | `http://localhost:8080` | Docker container |
 | Backend | Node.js + Express | `http://localhost:3000` | `npm start` |
 | Database | PostgreSQL 17 | `127.0.0.1:5432` | Docker container |
 
-The frontend communicates with the backend through the Vite development proxy.
+In development, Vite proxies API requests to the backend. The containerized
+frontend uses Nginx to serve static assets and proxy API requests.
 
 The Express backend connects to PostgreSQL using the `pg` connection pool.
 
@@ -129,6 +131,75 @@ Run the `docker run` command above again to create the replacement container.
 Rebuild the image first if the application source or Dockerfile has changed.
 Removing the backend container does not remove the PostgreSQL container or its
 named data volume.
+
+### Frontend Container
+
+Run these commands from the repository root. First validate the Nginx
+configuration using a temporary Nginx container and a read-only bind mount:
+
+```bash
+docker run --rm \
+  --network expense-tracker-net \
+  -v "$(pwd)/frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+  expense-tracker-frontend:v1 \
+  nginx -t
+```
+
+The read-only configuration warning is expected because this temporary
+container is only validating the mounted file. Nginx configuration validation
+succeeded. The backend hostname must be resolvable on `expense-tracker-net`
+during this check. Build and inspect the versioned frontend image:
+
+```bash
+docker build -t expense-tracker-frontend:v2 ./frontend
+docker image ls expense-tracker-frontend
+docker image inspect expense-tracker-frontend:v2
+```
+
+Create the frontend container on the shared application network and publish
+Nginx's container port `80` on host loopback port `8080`:
+
+```bash
+docker run -d \
+  --name expense-tracker-frontend \
+  --network expense-tracker-net \
+  -p 127.0.0.1:8080:80 \
+  expense-tracker-frontend:v2
+```
+
+To deploy a new image version, build it with a new tag, then replace the
+existing container so it uses that image. For example:
+
+```bash
+docker build -t expense-tracker-frontend:v3 ./frontend
+docker stop expense-tracker-frontend
+docker rm expense-tracker-frontend
+docker run -d \
+  --name expense-tracker-frontend \
+  --network expense-tracker-net \
+  -p 127.0.0.1:8080:80 \
+  expense-tracker-frontend:v3
+```
+
+### Frontend Container Verification
+
+Check the API health endpoints and expenses through the Nginx host port:
+
+```bash
+curl --max-time 10 -i http://localhost:8080/api/health
+curl --max-time 10 -i http://localhost:8080/api/health/db
+curl --max-time 10 -i http://localhost:8080/api/expenses
+```
+
+All three requests through the v2 frontend container returned HTTP 200.
+Frontend v1 served static files but returned HTTP 404 for API requests because
+it did not include the runtime API proxy. Frontend v2 includes the Nginx proxy
+configuration.
+
+Open `http://localhost:8080` for browser acceptance. All seven browser
+acceptance checks passed, including CRUD and persistence verification. The
+original `₦2,800` expense remained present. Nginx recovery after recreating the
+backend container has not been tested.
 
 ### Frontend
 

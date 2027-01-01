@@ -9,7 +9,8 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
 ## 2. Current Architecture
 
 ### Frontend
-- Technology: React + Vite
+- Technology: React + Vite for development and production builds; Nginx for
+  container runtime.
 - Responsibility: User interface and user interactions.
 - Current functionality: Lists, creates, updates and deletes expenses; calculates
   total spending; supports search and category filtering.
@@ -17,10 +18,16 @@ The project uses a monorepo structure to manage the frontend, backend and suppor
   categories persisted in browser `localStorage`.
 - Reliability: Displays loading and error states, retains previously loaded
   data after refresh failures, and provides a retry action.
-- API communication: Relative `/api/...` requests through the Vite development
-  proxy.
+- Static files: Nginx serves the built application from
+  `/usr/share/nginx/html`.
+- Image: `expense-tracker-frontend:v2`, built with `node:22-alpine` and served
+  by `nginx:alpine`.
+- Container: `expense-tracker-frontend`.
+- Host binding: `127.0.0.1:8080` to container port `80`.
+- API communication: Nginx runtime reverse proxy forwards `/api/` requests to
+  the backend; the Vite proxy is used only by the development server.
 - Development port: `5173`
-- Status: Expense management frontend implemented.
+- Status: Containerized frontend and API proxy implemented.
 
 ### Backend
 - Technology: Node.js + Express
@@ -77,8 +84,11 @@ input returns HTTP `400`, and a database failure returns HTTP `500`.
 - Migration: `backend/database/migrations/001_create_expenses.sql`
 - Schema status: Implemented and verified; migration is currently applied manually.
 
-The current development architecture runs the React frontend locally while the
-Express backend and PostgreSQL database run in Docker containers.
+The current runtime architecture runs the React frontend in the
+`expense-tracker-frontend` Nginx container, with the Express backend and
+PostgreSQL database in separate containers. All three containers share
+`expense-tracker-net`. The frontend is published on host port `8080`, the
+backend on `3000`, and PostgreSQL on `5432`, each bound to host loopback.
 
 The database container can be removed and recreated using the existing named
 volume. The database schema and records remain available when the same volume
@@ -88,25 +98,28 @@ The named volume is independent of the container but is not a backup.
 
 ## 3. Infrastructure and Communication
 
-### Frontend to Backend
+### Browser to Backend and Database Request Flow
 
-The React application uses relative `/api/expenses` requests for expense CRUD.
-It does not make health-check requests. The `/api/health` and `/api/health/db`
-endpoints are accessible through the Vite development proxy for manual service
-checks.
+At runtime, the browser loads the React static assets from Nginx at
+`http://localhost:8080`. Expense CRUD calls use the relative `/api/expenses`
+path. Nginx also makes `/api/health` and `/api/health/db` available for manual
+checks; the React application itself does not call those health endpoints.
 
-During local development, the Vite development server proxies requests with
-the `/api` prefix to `http://localhost:3000` and removes that prefix before
-forwarding them to Express. For example:
+For an API request, the flow is browser → frontend Nginx → Express API →
+PostgreSQL. Nginx matches `/api/`, then forwards the request over
+`expense-tracker-net` to `expense-tracker-api:3000`. Its `proxy_pass` URI
+replaces the matched `/api/` prefix, so `/api/expenses` reaches Express as
+`/expenses`. Express handles the route and uses its PostgreSQL connection pool
+to query `expense-tracker-db:5432`.
 
-`/api/expenses` → `http://localhost:3000/expenses`
+Nginx forwards the `Host`, `X-Real-IP`, `X-Forwarded-For` and
+`X-Forwarded-Proto` headers. Requests for static files are served from
+`/usr/share/nginx/html`; `try_files` falls back to `index.html` for client-side
+application routes.
 
-`/api/health` → `http://localhost:3000/health`
-
-The Vite proxy is a development convenience, not a production routing
-configuration. A production deployment will need a separately configured
-reverse proxy or equivalent routing between the frontend and API. No production
-reverse proxy or frontend-serving container is currently configured.
+For local development, Vite instead proxies `/api` requests directly to
+`http://localhost:3000` and removes the `/api` prefix. This development proxy
+is separate from the Nginx runtime proxy in the frontend container.
 
 ### Backend Containerization
 
@@ -114,14 +127,14 @@ The backend runs in the `expense-tracker-api` container, built from the
 `expense-tracker-api:v1` image based on `node:22-alpine`. Its host port is
 published as `127.0.0.1:3000:3000`, making the API available on the host at
 `http://localhost:3000`. The PostgreSQL container is named
-`expense-tracker-db`; its host port is bound to `127.0.0.1:5432` for local
-database access.
+`expense-tracker-db`, runs `postgres:17-alpine`, and publishes its port as
+`127.0.0.1:5432:5432` for local database access.
 
-Both containers are attached to the custom bridge network
-`expense-tracker-net`. Within this network, the backend connects to PostgreSQL
-using the Docker DNS name `expense-tracker-db` on port `5432`. Container-to-
-container traffic uses the internal network and port; it does not go through
-the host's published port or use `localhost`.
+The frontend, backend and database containers are attached to the custom
+bridge network `expense-tracker-net`. Nginx resolves the backend as
+`expense-tracker-api` on port `3000`; the backend resolves PostgreSQL as
+`expense-tracker-db` on port `5432`. Container-to-container traffic uses these
+internal names and ports, not the host-published ports or `localhost`.
 
 ### Backend to Database
 
@@ -230,6 +243,9 @@ are still required for disaster recovery.
   are implemented.
 - Custom categories persist in browser `localStorage`; loading errors provide a
   retry action and previously loaded expense data is retained on refresh failure.
+- Containerized React build is served by Nginx in
+  `expense-tracker-frontend:v2`; Nginx proxies API requests to Express.
+- Frontend, backend and PostgreSQL containers share `expense-tracker-net`.
 - PostgreSQL 17 running in Docker.
 - Docker named volume configured for database persistence.
 - PostgreSQL connection pool configured using `pg`.

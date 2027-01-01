@@ -763,9 +763,8 @@ separate runtime image containing a static web server. This keeps build tools
 out of the serving image and is a preparation for possible frontend
 containerization.
 
-The frontend currently runs locally through Vite. No production frontend
-container, Nginx serving configuration or production reverse proxy was
-implemented or verified in Sprint 22.
+At the end of Sprint 22, the frontend still ran locally through Vite; frontend
+containerization had not yet been implemented or verified.
 
 ### Verified Sprint 22 Observations
 
@@ -783,3 +782,113 @@ implemented or verified in Sprint 22.
 The outage exercise did not verify graceful backend shutdown, production
 Nginx serving, Docker Compose configuration or visual frontend recovery while
 the backend or database was unavailable.
+
+---
+
+## 11. Frontend Containerization Concepts
+
+### Multi-Stage Builds and Build-Time vs Runtime
+
+The frontend Dockerfile names its Node.js build stage with
+`FROM node:22-alpine AS build`. Naming the stage lets the final stage copy only
+the generated output with `COPY --from=build`. `npm ci` and `npm run build`
+run in the build environment; the final `nginx:alpine` image contains the
+static `dist/` files and Nginx configuration, not the Node.js build toolchain.
+
+This separates build-time dependencies and source from the smaller runtime
+image. Rebuild the image when frontend source or its Nginx configuration
+changes; the container serves the files baked into the image.
+
+### Nginx Static File Serving
+
+Nginx serves the Vite build from `/usr/share/nginx/html`. In the project
+configuration, `listen 80` selects the container port, `server_name _` makes
+the server name a placeholder, `root` sets the static-file directory, and
+`index index.html` selects the entry document. As the configuration's only
+server block, it handles requests arriving on that listener.
+
+The host publishes the container's port 80 at `127.0.0.1:8080`. `EXPOSE 80`
+documents the container port in the image; the `-p` option performs the host
+port mapping.
+
+### Location Matching, URI Rewriting and SPA Fallback
+
+Nginx selects the more specific `location /api/` block for API paths and uses
+`location /` for the remaining requests. The API block's
+`proxy_pass http://expense-tracker-api:3000/;` has a URI component ending in
+`/`; Nginx replaces the matched `/api/` prefix with `/` when forwarding. Thus,
+`/api/expenses` reaches Express as `/expenses`.
+
+For non-API requests, `$uri` is Nginx's normalized request URI.
+`try_files $uri $uri/ /index.html;` checks for a matching file, then a
+directory, before internally falling back to the React entry point. The
+fallback supports client-side routes on direct navigation or page reload; it
+does not replace the API location.
+
+### Reverse Proxy and Forwarded Headers
+
+The frontend container's Nginx acts as a reverse proxy: the browser sends a
+same-origin `/api/...` request to port 8080, and Nginx forwards it over
+`expense-tracker-net` to `expense-tracker-api:3000`. The browser does not need
+to address the backend container directly.
+
+The proxy sets these forwarded headers for upstream request context:
+
+- `Host $host` sets the upstream host from the request host, with Nginx's
+  server name as a fallback.
+- `X-Real-IP $remote_addr` passes the client address seen by Nginx.
+- `X-Forwarded-For $proxy_add_x_forwarded_for` appends that address to the
+  existing forwarded-address chain.
+- `X-Forwarded-Proto $scheme` passes the scheme used by the client-to-Nginx
+  request.
+
+Applications should not automatically trust forwarded headers: their values
+are meaningful only when received through a known proxy and trusted network.
+`proxy_http_version 1.1` selects HTTP/1.1 for the upstream connection. This
+runtime proxy is distinct from the Vite proxy used by the local development
+server.
+
+### Bind Mounts and Read-Only Configuration
+
+A bind mount makes a host path available at a chosen container path. Mounting
+`frontend/nginx.conf` over Nginx's default site configuration allows the
+configuration to be checked without rebuilding the frontend image.
+
+Using a read-only mount prevents the validation container from changing the
+host configuration. Attaching the temporary container to
+`expense-tracker-net` also lets Nginx resolve the configured backend service
+name during validation.
+
+### Nginx Configuration Validation
+
+`nginx -t` checks configuration syntax and attempts to open referenced files.
+It does not verify that an HTTP request can successfully pass through the
+proxy. Running this check before building or replacing the frontend image can
+catch configuration mistakes without changing the current service.
+
+The validation passed for the project's Nginx configuration. It validates
+configuration loading; successful runtime routing is separately verified by
+the HTTP endpoint checks.
+
+### Image Versions and Container Replacement
+
+The frontend image is tagged `expense-tracker-frontend:v2`. The earlier v1
+image served the static files but returned HTTP 404 for API requests because
+it lacked the Nginx API proxy configuration. Version 2 includes that runtime
+configuration.
+
+Building a new image tag does not change a container already created from an
+older image. Deployment requires stopping and removing the old frontend
+container, then creating a replacement with the new tag, network and port
+mapping. This also makes a rollback possible by recreating a container from a
+previous image tag.
+
+### Frontend Container Verification
+
+- Nginx configuration validation passed.
+- Through frontend v2 on port 8080, `/api/health`, `/api/health/db` and
+  `/api/expenses` each returned HTTP 200.
+- All seven browser acceptance checks passed.
+- Browser CRUD and persistence verification confirmed that the original
+  `₦2,800` expense remained intact.
+- Nginx recovery after backend container recreation has not been tested.
