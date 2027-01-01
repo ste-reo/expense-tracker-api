@@ -18,6 +18,10 @@ The Express backend connects to PostgreSQL using the `pg` connection pool.
 
 PostgreSQL runs in Docker with a named volume for persistent database storage.
 
+The Compose-managed deployment uses the external `expense-tracker-net` network
+and external `expense_tracker_data` volume. Compose starts PostgreSQL,
+Express and Nginx while preserving the existing host port bindings.
+
 ## 2. Starting the Environment
 
 Start each application service in a separate terminal.
@@ -229,6 +233,208 @@ ignored with:
 ```bash
 git check-ignore -v dist/index.html
 ```
+
+### Docker Compose Setup
+
+On Ubuntu, install the Compose v2 Docker CLI plugin with the distribution
+package:
+
+```bash
+sudo apt-get update
+sudo apt-get install docker-compose-v2
+docker compose version
+```
+
+Run Compose commands from the repository root, where `compose.yaml` is
+located. Validate interpolation and the resolved configuration before
+deployment:
+
+```bash
+docker compose --env-file backend/.env config --quiet
+docker compose --env-file backend/.env config --services
+docker compose --env-file backend/.env config --images
+```
+
+The quiet form validates configuration without printing secrets. The services
+and images forms show resolved service names and image references. The full
+resolved configuration may expose credentials, so avoid printing or sharing it.
+
+`compose.yaml` declares `expense-tracker-db`, `expense-tracker-api` and
+`expense-tracker-frontend`. It references existing backend and frontend images
+rather than containing `build` sections. PostgreSQL and Express health checks
+control startup order, while Nginx starts after Express reports healthy.
+
+### Migrating Legacy Containers to Compose
+
+Before migrating, confirm the existing containers and database baseline:
+
+```bash
+docker ps -a
+docker exec expense-tracker-db pg_isready -h 127.0.0.1 \
+  -U expense_user -d expense_tracker
+curl --max-time 10 -i http://localhost:8080/api/health
+curl --max-time 10 -i http://localhost:8080/api/health/db
+curl --max-time 10 -i http://localhost:8080/api/expenses
+```
+
+Create a logical database backup before replacing containers:
+
+```bash
+mkdir -p ~/devops/backups
+
+docker exec expense-tracker-db \
+  pg_dump -U expense_user -d expense_tracker -Fc \
+  > ~/devops/backups/expense_tracker.dump
+
+ls -lh ~/devops/backups/expense_tracker.dump
+
+docker exec -i expense-tracker-db pg_restore -l \
+  < ~/devops/backups/expense_tracker.dump
+```
+
+The archive was 2.6 KB and readable. It is stored on the WSL filesystem, where
+it is not independent from host or WSL storage. Full restoration remains
+untested.
+
+Stop and rename the legacy containers before starting the Compose services.
+Renaming is a migration safeguard and allows Compose to create containers with
+its configured names:
+
+```bash
+docker stop expense-tracker-frontend
+docker stop expense-tracker-api
+docker stop expense-tracker-db
+
+docker rename expense-tracker-frontend expense-tracker-frontend-legacy
+docker rename expense-tracker-api expense-tracker-api-legacy
+docker rename expense-tracker-db expense-tracker-db-legacy
+
+docker ps -a
+```
+
+The original containers should remain stopped while migration deployment is
+verified. Preserve them until the Compose deployment and browser checks pass.
+
+Deploy the three Compose services with the backend environment file:
+
+```bash
+docker compose --env-file backend/.env up -d
+docker compose --env-file backend/.env ps
+docker compose --env-file backend/.env logs --tail 50
+```
+
+PostgreSQL and Express become healthy before Nginx starts. Verify the services
+and persisted expense:
+
+```bash
+curl --max-time 10 -i http://localhost:8080/api/health
+curl --max-time 10 -i http://localhost:8080/api/health/db
+curl --max-time 10 -i http://localhost:8080/api/expenses
+
+docker exec expense-tracker-db psql \
+  -U expense_user \
+  -d expense_tracker \
+  -c "SELECT id, amount FROM expenses WHERE id = 5;"
+```
+
+The migration verification preserved expense ID 5 with amount `2800.00`.
+All seven browser CRUD verification checks passed. After verification, remove
+only the stopped legacy containers:
+
+```bash
+docker rm expense-tracker-frontend-legacy
+docker rm expense-tracker-api-legacy
+docker rm expense-tracker-db-legacy
+docker ps -a
+```
+
+The legacy containers were removed successfully.
+
+### Docker Compose Command Reference
+
+Use these commands from the repository root:
+
+```bash
+docker compose --env-file backend/.env up -d
+docker compose --env-file backend/.env down
+docker compose --env-file backend/.env stop
+docker compose --env-file backend/.env start
+docker compose --env-file backend/.env restart
+docker compose --env-file backend/.env ps
+docker compose --env-file backend/.env ps -a
+docker compose --env-file backend/.env ps -a -q
+docker compose --env-file backend/.env logs
+docker compose --env-file backend/.env logs --tail=10
+docker compose --env-file backend/.env logs -f --tail=5
+docker compose --env-file backend/.env logs expense-tracker-api --tail=10
+docker compose --env-file backend/.env exec expense-tracker-db \
+  psql -U expense_user -d expense_tracker
+docker compose --env-file backend/.env run --rm expense-tracker-api node --version
+docker compose --env-file backend/.env config --quiet
+docker compose --env-file backend/.env config --services
+docker compose --env-file backend/.env config --images
+```
+
+- `up` creates or starts services and recreates containers when configuration
+  or image state requires it.
+- `down` stops and removes the managed containers and Compose-created network
+  or other disposable resources; it does not remove the external named network
+  or external named volume.
+- `stop` stops containers without removing them.
+- `start` starts existing stopped containers.
+- `restart` stops and starts existing containers.
+- `ps` displays Compose-managed container status; `ps -a` includes stopped
+  containers and `ps -a -q` prints their IDs.
+- `logs` displays service logs.
+- `logs --tail=10` limits each selected log stream; `logs -f --tail=5`
+  follows recent output. Add a service name for service-specific logs.
+- `exec` runs a command in an existing running service container.
+- `run` creates a temporary one-off service container; `--rm` removes it after
+  exit.
+- `config` interpolates and validates Compose configuration.
+
+The database credentials belong in the environment file or Compose
+interpolation data and must not be written into documentation or source.
+The external network and volume must already exist before deployment. The
+application images must also be available locally or built separately; Compose
+currently references existing images rather than defining build instructions.
+
+During backend shutdown, the container exit code was 1. A graceful shutdown
+implementation remains unresolved.
+
+### Compose Lifecycle Experiments
+
+Stop and start the complete Compose stack without recreating containers:
+
+```bash
+docker compose --env-file backend/.env stop
+docker inspect --format '{{.Name}} {{.Id}}' \
+  expense-tracker-db expense-tracker-api expense-tracker-frontend
+docker compose --env-file backend/.env ps
+docker compose --env-file backend/.env start
+docker inspect --format '{{.Name}} {{.Id}}' \
+  expense-tracker-db expense-tracker-api expense-tracker-frontend
+docker compose --env-file backend/.env ps
+```
+
+The stop/start experiment preserved container identities and database data.
+Each container's ID stayed unchanged.
+
+Remove and recreate the complete stack with its containers:
+
+```bash
+docker compose --env-file backend/.env down
+docker compose --env-file backend/.env ps
+docker ps -a
+docker compose --env-file backend/.env up -d
+docker inspect --format '{{.Name}} {{.Id}}' \
+  expense-tracker-db expense-tracker-api expense-tracker-frontend
+docker compose --env-file backend/.env ps
+```
+
+The down/up experiment recreated container identities while the external
+network and external volume remained. The original expense record ID 5,
+amount `2800.00`, remained after complete container recreation.
 
 ## 3. Verifying the Services
 

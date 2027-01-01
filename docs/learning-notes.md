@@ -892,3 +892,96 @@ previous image tag.
 - Browser CRUD and persistence verification confirmed that the original
   `₦2,800` expense remained intact.
 - Nginx recovery after backend container recreation has not been tested.
+
+---
+
+## Docker Compose Concepts
+
+### Declarative and Imperative Infrastructure
+
+Declarative configuration describes the desired resources and relationships;
+imperative commands execute individual operations. Compose uses `compose.yaml`
+to declare services, networks, volumes, ports and startup dependencies.
+Commands such as `docker compose up` reconcile the current state with that
+desired state, while direct `docker run` and `docker stop` commands remain
+imperative operations.
+
+### Compose Services and Resource Lifecycle
+
+A Compose service is an application component that can run one or more
+containers. It defines the component's image, container configuration,
+environment, ports, networks, volumes and health check. Compose creates or
+recreates service containers and coordinates their lifecycle as one application.
+The database, API and frontend are separate components with separate containers
+and logs.
+
+### External Networks and Volumes
+
+An external network or volume is managed independently of a Compose project.
+In this project, `expense-tracker-net` and `expense_tracker_data` already
+existed before Compose deployment. Compose attaches services to the network
+and mounts the volume but does not own or remove them during normal
+`docker compose down`.
+
+External networks enable container communication and Docker DNS discovery;
+service names come from service configuration and network registration.
+External resources preserve network and database continuity across container
+recreation. External volume deletion remains a separate, destructive operation.
+
+### Interpolation and Runtime Environment
+
+Compose interpolation replaces `${VARIABLE}` values while resolving
+`compose.yaml`. The CLI `--env-file` supplies interpolation values to Compose.
+Service-level `env_file` supplies environment variables to the container at
+runtime. For example, `${DB_NAME}` configures the PostgreSQL image while
+`backend/.env` supplies runtime settings to the API service.
+
+PostgreSQL initialization variables configure credentials only when the database
+directory is initialized. They do not reset credentials in an already
+initialized database volume.
+
+Do not assume build-time and runtime values are interchangeable. `env_file`
+and `docker compose --env-file` control runtime or interpolation inputs;
+neither is a dedicated secrets-management system.
+
+### Health Checks and Readiness
+
+A container health check evaluates a configured health condition. That condition
+may represent readiness or liveness depending on the command and its purpose.
+PostgreSQL uses `pg_isready`, while Express uses `GET /health/db`. Compose waits
+for PostgreSQL and Express health before starting their configured dependents.
+Nginx has no health check in the current configuration.
+
+Readiness management controls startup order. It does not continuously recover
+an already-running service from every dependency failure or application crash.
+
+### Exec, Run and Up
+
+`docker compose exec` starts a command inside an existing running service
+container. `docker compose run` creates a temporary container from the service
+configuration, commonly for a one-off command, and `--rm` removes it after
+exit. `docker compose up` creates or starts the project services and their
+declared dependencies.
+
+### Recreation and Disposable Infrastructure
+
+Containers are disposable runtime instances, not the source of persistent
+application data. Recreating containers assigns new container identities, while
+existing external volumes preserve database files and existing external
+networks preserve service names.
+
+A stop/start lifecycle retains container identity. A down/up lifecycle removes
+and recreates containers. Both experiments retained the Expense Tracker data;
+complete container recreation preserved expense ID 5 with amount `2800.00`.
+
+### Persistence and Backups
+
+The external volume provides persistence when containers are removed or
+recreated; it is not a backup. A database backup is a separate copy that can
+support restoration after corruption or volume loss.
+
+The Compose migration reused the existing database volume; it did not restore
+from the backup archive. The logical backup was created and readable, and the
+original expense record remained available after recreation. A full archive
+restoration has not been tested, and the backup currently resides on the same
+WSL filesystem.

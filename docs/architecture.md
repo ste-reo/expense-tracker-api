@@ -96,6 +96,38 @@ is mounted.
 
 The named volume is independent of the container but is not a backup.
 
+### Docker Compose Management
+
+Docker Compose is the declarative lifecycle manager for the three application
+containers. `compose.yaml` defines:
+
+- `expense-tracker-db` using `postgres:17-alpine`.
+- `expense-tracker-api` using `expense-tracker-api:v1`.
+- `expense-tracker-frontend` using `expense-tracker-frontend:v2`.
+
+The database and application containers retain their existing names and host
+port mappings. Compose uses the external `expense-tracker-net` network, so
+container DNS names remain available through Docker DNS. It also uses the
+external `expense_tracker_data` volume at
+`/var/lib/postgresql/data`, preserving database files across container removal
+and recreation.
+
+Compose health checks establish startup readiness. PostgreSQL reports healthy
+after `pg_isready` succeeds. Express reports healthy after
+`GET /health/db` succeeds through its database connection pool. Frontend
+startup waits until Express is healthy. Nginx does not currently have a health
+check.
+
+The Compose dependency conditions control startup and recreation order. They
+do not continuously repair an application after a runtime failure. A restart
+policy can respond when a container process exits, including exit code 1, but
+it does not react to an unhealthy status alone. Compose readiness dependencies
+are startup management, not continuous failure recovery.
+
+Nginx startup occurred after Express was healthy, and all three API endpoints
+plus browser functionality were verified through port 8080. Nginx readiness
+was not measured through a dedicated health check.
+
 ## 3. Infrastructure and Communication
 
 ### Browser to Backend and Database Request Flow
@@ -257,10 +289,18 @@ are still required for disaster recovery.
 - Expense creation endpoint available at `/expenses`.
 - Expense update and delete endpoints available at `/expenses/:id`.
 - Backend container image and custom Docker network integrated with PostgreSQL.
+- Docker Compose manages database, API and frontend containers with external
+  network and volume resources.
+- PostgreSQL and Express startup readiness was verified through Compose health
+  checks and `depends_on` conditions; Nginx startup and end-to-end proxy
+  functionality were verified separately.
+- Logical database backup creation and archive inspection were completed.
 - Version-controlled SQL migration applied successfully.
 - Database constraints tested for valid and invalid expense amounts.
 - Database persistence verified after container removal and recreation.
 
 ### Pending
 - Establish automated migration tracking and execution.
-- Implement database backup and recovery procedures.
+- Test full logical backup restoration and establish off-host backup procedures.
+- Add a frontend Nginx health check.
+- Define image builds in Compose instead of referencing existing image tags.

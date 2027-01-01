@@ -1,0 +1,60 @@
+services:
+  expense-tracker-db:
+    image: postgres:17-alpine
+    container_name: expense-tracker-db
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - expense_tracker_data:/var/lib/postgresql/data
+    networks:
+      - expense-tracker-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+  expense-tracker-api:
+    image: expense-tracker-api:v1
+    container_name: expense-tracker-api
+    env_file:
+      - backend/.env
+    environment:
+      DB_HOST: expense-tracker-db
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks:
+      - expense-tracker-net
+    depends_on:
+      expense-tracker-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/db').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  expense-tracker-frontend:
+    image: expense-tracker-frontend:v2
+    container_name: expense-tracker-frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    networks:
+      - expense-tracker-net
+    depends_on:
+      expense-tracker-api:
+        condition: service_healthy
+
+volumes:
+  expense_tracker_data:
+    external: true
+
+
+networks:
+  expense-tracker-net:
+    external: true
